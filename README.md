@@ -64,7 +64,7 @@ Explore a beautifully animated 3D rose with realistic-looking petals, floating c
 
 ## 🌐 Live Demo
 
-Coming soon — GitHub Pages deployment.
+A Simple 20s video of this project is attached also in this repository just check that and fell the vibe on GitHub Pages deployment.
 
 ## 👨‍💻 Author
 
