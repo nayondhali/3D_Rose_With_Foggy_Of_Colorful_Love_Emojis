@@ -1,0 +1,280 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Blooming Rose</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:radial-gradient(circle at 50% 40%, #3a0f22, #07030a 70%); }
+  canvas { display:block; }
+  p { position:fixed; bottom:8px; width:100%; text-align:center; color:#d9a9b8; font:14px sans-serif; margin:0; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<p>Drag to rotate, scroll to zoom, double-click to bloom again</p>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(0, 4.2, 6.5);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.2, 0);
+controls.enableDamping = true;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 1.2;
+
+scene.add(new THREE.HemisphereLight(0xffe6ee, 0x200810, 1.3));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(3, 6, 4);
+scene.add(sun);
+const rim = new THREE.DirectionalLight(0xff6699, 1.2);
+rim.position.set(-4, 2, -4);
+scene.add(rim);
+
+const smooth = x => { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); };
+const mix = (a, b, t) => a + (b - a) * t;
+
+// Petals
+const N = 42, U = 22, V = 18;
+const petalMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.55 });
+const petals = [];
+const dark = new THREE.Color(0x4a0014), red = new THREE.Color(0xc4062f), pink = new THREE.Color(0xff3d62);
+
+for (let i = 0; i < N; i++) {
+  const k = i / (N - 1);                 // 0 = center, 1 = outermost
+  const geo = new THREE.PlaneGeometry(1, 1, V, U);
+  const colors = [];
+  for (let a = 0; a <= U; a++) {
+    for (let b = 0; b <= V; b++) {
+      const u = a / U, v = Math.abs(b / V * 2 - 1);
+      const c = dark.clone().lerp(red, smooth(u * 1.3));
+      c.lerp(pink, Math.pow(Math.max(u, v * u), 5) * 0.8);
+      colors.push(c.r, c.g, c.b);
+    }
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const mesh = new THREE.Mesh(geo, petalMat);
+  mesh.rotation.y = i * 2.39996;         // golden angle
+  scene.add(mesh);
+  petals.push({ geo, k });
+}
+
+function shape({ geo, k }, t) {
+  const bloom = smooth((t - (1 - k) * 0.35) / 0.65);
+  const length = 0.8 + 1.1 * k;
+  const width = 0.34 + 0.62 * k;
+  const tilt = mix(0.04 + 0.1 * k, 0.12 + 1.2 * Math.pow(k, 1.4), bloom);
+  const pos = geo.attributes.position;
+  let r = 0.02 + 0.14 * k, y = -0.12 * k;
+
+  for (let a = 0; a <= U; a++) {
+    const u = a / U;
+    // angle of the petal's spine, measured from vertical
+    let phi = mix(1.45, tilt, smooth(u * 2.2));
+    phi += 1.1 * bloom * k * Math.pow(u, 4);        // tip curls outward
+    phi -= 0.55 * (1 - bloom * k) * u * u;          // tip curls inward
+    if (a > 0) {
+      r += Math.sin(phi) * length / U;
+      y += Math.cos(phi) * length / U;
+    }
+    const w = width * Math.pow(Math.sin(Math.min(u * 1.2, 1) * Math.PI / 2), 0.7)
+                    * Math.sqrt(1 - 0.85 * Math.pow(u, 7));
+    const R = Math.max(r, 0.05) + 0.1 + 0.35 * bloom * k;
+
+    for (let b = 0; b <= V; b++) {
+      const v = b / V * 2 - 1;
+      const ang = Math.max(-2.2, Math.min(2.2, v * w / R)); // wrap around center
+      const ruffle = 0.05 * k * bloom * Math.sin(v * 7 + k * 20) * u * u * u;
+      const x = R * Math.sin(ang);
+      const z = r - R * (1 - Math.cos(ang)) + ruffle;
+      const h = y - 0.14 * v * v * Math.pow(u, 3) * length + ruffle;
+      pos.setXYZ(a * (V + 1) + b, x, h, z);
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+}
+
+// Stem, sepals and leaves
+const green = new THREE.MeshStandardMaterial({ color: 0x1f6b32, side: THREE.DoubleSide, roughness: 0.7 });
+const curve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(0, -0.1, 0), new THREE.Vector3(0.12, -1.2, 0),
+  new THREE.Vector3(-0.08, -2.4, 0.05), new THREE.Vector3(0, -3.5, 0)
+]);
+scene.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 60, 0.07, 10), green));
+
+function leaf(length, width, droop) {
+  const geo = new THREE.PlaneGeometry(1, 1, 8, 24);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const v = p.getX(i) * 2, u = p.getY(i) + 0.5;
+    const w = width * Math.sin(Math.PI * Math.pow(u, 0.75)) * (1 + 0.06 * Math.sin(u * 60) * Math.abs(v));
+    p.setXYZ(i, v * w, Math.abs(v) * w * 0.35 - droop * u * u, u * length);
+  }
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, green);
+}
+
+for (let i = 0; i < 5; i++) {
+  const sepal = leaf(1.1, 0.13, 0.7);
+  sepal.position.y = -0.18;
+  sepal.rotation.y = i * Math.PI * 2 / 5;
+  scene.add(sepal);
+}
+[[-1.5, 0.6], [-2.3, 3.7]].forEach(([height, turn]) => {
+  const l = leaf(1.6, 0.48, 0.5);
+  l.position.copy(curve.getPointAt(-height / 3.5));
+  l.rotation.set(-0.25, turn, 0, 'YXZ');
+  scene.add(l);
+});
+
+// Floating hearts
+function heartTexture(color) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.beginPath();
+  g.moveTo(64, 112);
+  g.bezierCurveTo(8, 74, 4, 44, 14, 28);
+  g.bezierCurveTo(27, 9, 54, 12, 64, 36);
+  g.bezierCurveTo(74, 12, 101, 9, 114, 28);
+  g.bezierCurveTo(124, 44, 120, 74, 64, 112);
+  g.fillStyle = color;
+  g.shadowColor = color;
+  g.shadowBlur = 10;
+  g.fill();
+  g.shadowBlur = 0;
+  g.fillStyle = 'rgba(255,255,255,0.45)';
+  g.beginPath();
+  g.ellipse(37, 37, 12, 7, -0.7, 0, Math.PI * 2);
+  g.fill();
+  const texture = new THREE.CanvasTexture(c);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+// red, blue, white, pink, purple
+const heartMaps = ['#ff1f3d', '#2f8cff', '#ffffff', '#ff7ac8', '#a64dff'].map(heartTexture);
+const point = new THREE.Vector3();
+
+function spawn(h) {
+  const { geo } = petals[Math.floor(Math.random() * N)];
+  const pos = geo.attributes.position;
+  point.fromBufferAttribute(pos, Math.floor(Math.random() * pos.count));
+  // same turn as the petal it rises from
+  const mesh = scene.children.find(o => o.geometry === geo);
+  h.origin.copy(mesh.localToWorld(point));
+  h.age = 0;
+  h.life = 2.5 + Math.random() * 2.5;
+  h.speed = 0.3 + Math.random() * 0.4;
+  h.size = 0.08 + Math.random() * 0.1;
+  h.phase = Math.random() * Math.PI * 2;
+}
+
+const hearts = Array.from({ length: 90 }, (_, i) => {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: heartMaps[i % 5], transparent: true, depthWrite: false, opacity: 0
+  }));
+  scene.add(sprite);
+  return { sprite, origin: new THREE.Vector3(), age: 0, life: 0, delay: Math.random() * 4 };
+});
+
+function floatHearts(dt) {
+  for (const h of hearts) {
+    if (h.delay > 0) { h.delay -= dt; continue; }
+    h.age += dt;
+    if (h.age > h.life) spawn(h);
+    const p = h.age / h.life;
+    const drift = 0.08 + 0.6 * p;   // spreads out as it rises, like steam
+    h.sprite.position.set(
+      h.origin.x * (1 + 0.8 * p) + Math.sin(h.age * 1.7 + h.phase) * drift * 0.5,
+      h.origin.y + h.speed * h.age,
+      h.origin.z * (1 + 0.8 * p) + Math.cos(h.age * 1.3 + h.phase) * drift * 0.5
+    );
+    // world-space size, so hearts grow and shrink with zoom
+    h.sprite.scale.setScalar(h.size * (0.6 + 0.6 * p));
+    h.sprite.material.opacity = smooth(p * 6) * (1 - smooth((p - 0.55) / 0.45));
+  }
+}
+
+// Secret word at full zoom
+controls.minDistance = 2.2;
+controls.maxDistance = 16;
+controls.enablePan = false;
+// the word is a 3D object nestled inside the flower
+const wordCanvas = document.createElement('canvas');
+wordCanvas.width = 1024;
+wordCanvas.height = 180;
+const wg = wordCanvas.getContext('2d');
+wg.font = 'bold 120px Georgia, serif';
+wg.textAlign = 'center';
+wg.textBaseline = 'middle';
+wg.shadowColor = '#2a0008';
+wg.shadowBlur = 14;
+wg.lineWidth = 10;
+wg.strokeStyle = '#5a0018';
+wg.strokeText('NAATYHOONI', 512, 90, 980);
+wg.shadowColor = '#ffb3c9';
+wg.shadowBlur = 18;
+wg.fillStyle = '#fff4d6';
+wg.fillText('NAATYHOONI', 512, 90, 980);
+const wordMap = new THREE.CanvasTexture(wordCanvas);
+wordMap.colorSpace = THREE.SRGBColorSpace;
+const word = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: wordMap, transparent: true, depthWrite: false, opacity: 0
+}));
+word.position.set(0, 0.72, 0);
+word.renderOrder = 10;   // hearts never cover it, petals in front still can
+scene.add(word);
+
+function reveal() {
+  const d = camera.position.distanceTo(controls.target);
+  word.material.opacity = smooth((3.0 - d) / 0.7);   // last stage of zoom only
+  // fit the word inside the flower on narrow phone screens too
+  const visibleWidth = 2 * 2.2 * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
+  const size = Math.min(1.05, visibleWidth * 0.9);
+  word.scale.set(size, size * 180 / 1024, 1);
+  // aim at the heart of the flower while zooming in
+  const y = mix(0.2, 0.65, smooth((7 - d) / 4));
+  camera.position.y += y - controls.target.y;
+  controls.target.y = y;
+}
+
+// Animation
+let previous = 0;
+const clock = new THREE.Clock();
+let start = 0;
+addEventListener('dblclick', () => start = clock.getElapsedTime());
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop(() => {
+  const time = clock.getElapsedTime();
+  const t = Math.min((time - start) / 7, 1);   // 7-second bloom
+  petals.forEach(p => shape(p, t));
+  floatHearts(Math.min(time - previous, 0.05));
+  previous = time;
+  controls.update();
+  reveal();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
